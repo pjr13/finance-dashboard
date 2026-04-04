@@ -108,7 +108,20 @@ export function transformData(entries) {
 
     // Account running balances (cumulative)
     const acct = entry.account || '未分類';
-    accountBalances[acct] = (accountBalances[acct] || 0) + entry.amount;
+    const isInvest = classifyAssetType(acct) === 'investment';
+    
+    if (isInvest) {
+      if (entry.marketValue !== null) {
+        // 如果表單已經有最新的當股市值，那就直接拿市值作為這個紀錄的價值 (正資產)
+        accountBalances[acct] = (accountBalances[acct] || 0) + entry.marketValue;
+      } else {
+        // 沒有市值的話，將買股票花的錢(負的 amount) 轉為正的資產成本；賣股票的錢(正的) 轉為負資產扣除
+        accountBalances[acct] = (accountBalances[acct] || 0) - entry.amount;
+      }
+    } else {
+      // 一般銀行帳戶就是單純的現金流加總
+      accountBalances[acct] = (accountBalances[acct] || 0) + entry.amount;
+    }
   });
 
   // ============================================

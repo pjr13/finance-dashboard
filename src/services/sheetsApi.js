@@ -59,7 +59,7 @@ async function fetchRange(range) {
  * @returns {Promise<Array<Object>>} parsed journal entries
  */
 export async function fetchJournalEntries() {
-  const rows = await fetchRange(`${JOURNAL_SHEET_NAME}!A:F`);
+  const rows = await fetchRange(`${JOURNAL_SHEET_NAME}!A:K`);
 
   if (rows.length <= 1) {
     return []; // only header or empty
@@ -70,12 +70,16 @@ export async function fetchJournalEntries() {
     const rawAmount = (row[4] || '0').replace(/[,$\s]/g, '');
     const amount = parseFloat(rawAmount) || 0;
 
+    const rawMarketValue = (row[10] || '').replace(/[,$\s]/g, '');
+    const marketValue = rawMarketValue ? parseFloat(rawMarketValue) : null;
+
     return {
       date: row[0] || '',
       account: row[1] || '',
       category: row[2] || '',
       description: row[3] || '',
       amount: amount,
+      marketValue: marketValue,
       type: row[5] || (amount >= 0 ? '收入' : '支出'),
     };
   }).filter(e => e.date); // filter out empty rows
