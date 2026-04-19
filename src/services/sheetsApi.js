@@ -88,6 +88,47 @@ export async function fetchJournalEntries() {
 }
 
 /**
+ * Append journal entries to the 流水帳明細 sheet
+ * @param {Array<Object>} entries - { date, account, category, description, amount, type }
+ * @returns {Promise<Object>} Sheets API response
+ */
+export async function appendJournalEntries(entries) {
+  const token = getAccessToken();
+  if (!token) throw new Error('NOT_AUTHENTICATED');
+
+  const spreadsheetId = getSpreadsheetId();
+  const range = encodeURIComponent(`${JOURNAL_SHEET_NAME}!A:F`);
+  const url = `${SHEETS_API_BASE}/${spreadsheetId}/values/${range}:append?valueInputOption=USER_ENTERED&insertDataOption=INSERT_ROWS`;
+
+  const values = entries.map(e => [
+    e.date,
+    e.account || '',
+    e.category || '',
+    e.description || '',
+    e.amount,
+    e.type || (e.amount >= 0 ? '收入' : '支出'),
+  ]);
+
+  const res = await fetch(url, {
+    method: 'POST',
+    headers: {
+      'Authorization': `Bearer ${token}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({ values }),
+  });
+
+  if (res.status === 401) throw new Error('TOKEN_EXPIRED');
+  if (res.status === 403) throw new Error('PERMISSION_DENIED');
+  if (!res.ok) {
+    const body = await res.text();
+    throw new Error(`SHEETS_API_ERROR: ${res.status} ${body}`);
+  }
+
+  return res.json();
+}
+
+/**
  * Fetch spreadsheet metadata (title & sheet names)
  */
 export async function fetchSpreadsheetInfo() {

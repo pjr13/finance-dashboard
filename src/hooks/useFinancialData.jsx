@@ -57,7 +57,8 @@ export function DataProvider({ children }) {
         setError('流水帳明細工作表中沒有資料。請確認工作表名稱為「流水帳明細」且包含交易記錄。');
         setData(null);
       } else {
-        const transformed = transformData(entries);
+        const usdRate = parseFloat(localStorage.getItem('usd_twd_rate')) || 32;
+        const transformed = transformData(entries, { USD: usdRate });
         setData(transformed);
         setLastFetch(Date.now());
       }
