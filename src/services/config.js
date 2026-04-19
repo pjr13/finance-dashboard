@@ -1,6 +1,6 @@
 // Google OAuth Configuration
 export const GOOGLE_CLIENT_ID = '193023601778-tv10sca02ks29qagmshf9s63beirmk43.apps.googleusercontent.com';
-export const SCOPES = 'https://www.googleapis.com/auth/spreadsheets.readonly https://www.googleapis.com/auth/drive.file';
+export const SCOPES = 'https://www.googleapis.com/auth/spreadsheets https://www.googleapis.com/auth/drive.file';
 
 // Google Sheets Config
 export const DEFAULT_SPREADSHEET_ID = '1jzHeZS0RAKOECF58m1-kg1yQVds52nGZy5pfaT08pjM';

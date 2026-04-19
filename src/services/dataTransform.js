@@ -1,8 +1,8 @@
 // Data transformation: raw journal entries → financial statements
-// Journal entry shape: { date, account, category, description, amount, type }
+// Journal entry shape: { date, account, category, description, amount, marketValue, type }
 
 /**
- * Parse a date string into { year, month } 
+ * Parse a date string into { year, month, day, key }
  * Supports: 2026/03/25, 2026-03-25, 2026.03.25
  */
 function parseDate(dateStr) {
@@ -23,7 +23,7 @@ function parseDate(dateStr) {
 /**
  * Classify a category into cash flow type
  */
-function classifyCashFlow(category, type) {
+function classifyCashFlow(category) {
   const investKeywords = ['投資', '股票', '基金', 'ETF', '股息', '配息', '證券', '加密'];
   const financeKeywords = ['貸款', '車貸', '房貸', '還款', '借款', '保險'];
 
@@ -34,13 +34,27 @@ function classifyCashFlow(category, type) {
 }
 
 /**
- * Classify an account into asset type
+ * Classify an account into its role: 'investment', 'liability', or 'current' (bank/cash)
  */
-function classifyAssetType(account) {
+function classifyAccountRole(account) {
+  const acct = account || '';
   const investKeywords = ['股', '證券', '基金', 'ETF', '投資', '加密'];
-  const account_ = account || '';
-  if (investKeywords.some(k => account_.includes(k))) return 'investment';
+  const liabilityKeywords = ['信用卡', '貸款', '車貸', '房貸', '借款', '應付'];
+
+  if (investKeywords.some(k => acct.includes(k))) return 'investment';
+  if (liabilityKeywords.some(k => acct.includes(k))) return 'liability';
   return 'current';
+}
+
+/**
+ * Detect the currency of an account from its name.
+ * Returns 'USD' for accounts containing USD/美元/外幣/美股, otherwise 'TWD'.
+ */
+function detectAccountCurrency(account) {
+  const acct = account || '';
+  if (/USD|美元|外幣/.test(acct)) return 'USD';
+  if (/美股/.test(acct)) return 'USD';
+  return 'TWD';
 }
 
 /**
@@ -58,69 +72,98 @@ function getRecentMonths(n = 6) {
 }
 
 /**
- * Transform journal entries into all dashboard data
+ * Transform journal entries into all dashboard data.
  * @param {Array} entries - raw journal entries
+ * @param {Object} exchangeRates - e.g. { USD: 32 } — rates to convert to TWD
  * @returns {Object} complete dashboard data
  */
-export function transformData(entries) {
-  if (!entries || entries.length === 0) {
-    return null;
-  }
+export function transformData(entries, exchangeRates = {}) {
+  if (!entries || entries.length === 0) return null;
+
+  const usdRate = exchangeRates.USD || 32;
 
   const recentMonths = getRecentMonths(6);
   const currentMonth = recentMonths[recentMonths.length - 1];
   const prevMonth = recentMonths[recentMonths.length - 2];
 
   // ============================================
-  // 1. Monthly aggregation
+  // 1. Monthly aggregation + account balances
   // ============================================
   const monthlyMap = {};
-  const categoryMap = {}; // current month expense by category
-  const incomeSourceMap = {}; // current month income by category
+  const categoryMap = {};
+  const incomeSourceMap = {};
+
+  // Bank / liability account balances (in TWD)
   const accountBalances = {};
+
+  // Investment accounts: track cost basis and latest market value separately
+  const investCostBasis = {};
+  const investLatestMarketValue = {}; // { acct: { dateNum, value } }
 
   entries.forEach(entry => {
     const parsed = parseDate(entry.date);
     if (!parsed) return;
 
     const monthKey = parsed.key;
+    const dateNum = parsed.year * 10000 + parsed.month * 100 + parsed.day;
 
-    // Monthly income/expense
+    // Monthly income/expense (use raw amounts; USD entries converted for totals)
+    const acct = entry.account || '未分類';
+    const currency = detectAccountCurrency(acct);
+    const rate = currency === 'USD' ? usdRate : 1;
+    const amountTWD = entry.amount * rate;
+
     if (!monthlyMap[monthKey]) {
       monthlyMap[monthKey] = { income: 0, expense: 0 };
     }
-    if (entry.amount >= 0) {
-      monthlyMap[monthKey].income += entry.amount;
+    if (amountTWD >= 0) {
+      monthlyMap[monthKey].income += amountTWD;
     } else {
-      monthlyMap[monthKey].expense += Math.abs(entry.amount);
+      monthlyMap[monthKey].expense += Math.abs(amountTWD);
     }
 
     // Current month category breakdown
     if (monthKey === currentMonth) {
-      if (entry.amount < 0) {
+      if (amountTWD < 0) {
         const cat = entry.category || '其他';
-        categoryMap[cat] = (categoryMap[cat] || 0) + Math.abs(entry.amount);
+        categoryMap[cat] = (categoryMap[cat] || 0) + Math.abs(amountTWD);
       } else {
         const cat = entry.category || '其他';
-        incomeSourceMap[cat] = (incomeSourceMap[cat] || 0) + entry.amount;
+        incomeSourceMap[cat] = (incomeSourceMap[cat] || 0) + amountTWD;
       }
     }
 
-    // Account running balances (cumulative)
-    const acct = entry.account || '未分類';
-    const isInvest = classifyAssetType(acct) === 'investment';
-    
-    if (isInvest) {
-      if (entry.marketValue !== null) {
-        // 如果表單已經有最新的當股市值，那就直接拿市值作為這個紀錄的價值 (正資產)
-        accountBalances[acct] = (accountBalances[acct] || 0) + entry.marketValue;
+    // Account balance accumulation
+    const role = classifyAccountRole(acct);
+
+    if (role === 'investment') {
+      if (entry.marketValue !== null && entry.marketValue !== undefined) {
+        // Track the LATEST market value for each investment account
+        const mvTWD = entry.marketValue * rate;
+        const existing = investLatestMarketValue[acct];
+        if (!existing || dateNum >= existing.dateNum) {
+          investLatestMarketValue[acct] = { dateNum, value: mvTWD };
+        }
       } else {
-        // 沒有市值的話，將買股票花的錢(負的 amount) 轉為正的資產成本；賣股票的錢(正的) 轉為負資產扣除
-        accountBalances[acct] = (accountBalances[acct] || 0) - entry.amount;
+        // Accumulate cost basis: buy = negative amount → positive cost
+        investCostBasis[acct] = (investCostBasis[acct] || 0) - amountTWD;
       }
     } else {
-      // 一般銀行帳戶就是單純的現金流加總
-      accountBalances[acct] = (accountBalances[acct] || 0) + entry.amount;
+      // Bank or liability account: simple cash-flow accumulation
+      accountBalances[acct] = (accountBalances[acct] || 0) + amountTWD;
+    }
+  });
+
+  // Resolve investment balances: prefer latest market value over cost basis
+  const allInvestAccounts = new Set([
+    ...Object.keys(investCostBasis),
+    ...Object.keys(investLatestMarketValue),
+  ]);
+  allInvestAccounts.forEach(acct => {
+    if (investLatestMarketValue[acct]) {
+      accountBalances[acct] = investLatestMarketValue[acct].value;
+    } else {
+      accountBalances[acct] = investCostBasis[acct] || 0;
     }
   });
 
@@ -146,16 +189,15 @@ export function transformData(entries) {
   const totalIncome = currentData.income;
   const totalExpense = currentData.expense;
   const netProfit = totalIncome - totalExpense;
-  const savingsRate = totalIncome > 0 ? ((netProfit / totalIncome) * 100) : 0;
+  const savingsRate = totalIncome > 0 ? (netProfit / totalIncome) * 100 : 0;
 
   const incomeChange = prevData.income > 0
-    ? (((totalIncome - prevData.income) / prevData.income) * 100)
+    ? ((totalIncome - prevData.income) / prevData.income) * 100
     : 0;
   const expenseChange = prevData.expense > 0
-    ? (((totalExpense - prevData.expense) / prevData.expense) * 100)
+    ? ((totalExpense - prevData.expense) / prevData.expense) * 100
     : 0;
 
-  // Category colors
   const CATEGORY_COLORS = [
     '#f43f5e', '#f59e0b', '#6366f1', '#a855f7', '#0ea5e9',
     '#10b981', '#64748b', '#ec4899', '#14b8a6', '#8b5cf6',
@@ -182,65 +224,63 @@ export function transformData(entries) {
   // ============================================
   const currentAssets = [];
   const investments = [];
+  const liabilityAccounts = [];
 
   Object.entries(accountBalances).forEach(([name, amount]) => {
-    const type = classifyAssetType(name);
-    const entry = { name, amount };
-    if (type === 'investment') {
-      investments.push(entry);
+    const role = classifyAccountRole(name);
+    if (role === 'investment') {
+      investments.push({ name, amount });
+    } else if (role === 'liability') {
+      // Explicit liability accounts (信用卡, 貸款, etc.) — always a liability
+      liabilityAccounts.push({ name, amount: Math.abs(amount) });
     } else {
-      // Positive = asset, negative could be liability (credit card)
-      currentAssets.push(entry);
+      // Bank accounts: positive balance = asset, negative = liability
+      if (amount >= 0) {
+        currentAssets.push({ name, amount });
+      } else {
+        liabilityAccounts.push({ name, amount: Math.abs(amount) });
+      }
     }
   });
 
-  // Separate positive (assets) from negative (liabilities)
-  const assetAccounts = currentAssets.filter(a => a.amount >= 0);
-  const liabilityAccounts = currentAssets.filter(a => a.amount < 0).map(a => ({
-    name: a.name,
-    amount: Math.abs(a.amount),
-  }));
-
-  const totalCurrentAssets = assetAccounts.reduce((s, a) => s + a.amount, 0);
+  const totalCurrentAssets = currentAssets.reduce((s, a) => s + a.amount, 0);
   const totalInvestments = investments.reduce((s, a) => s + Math.max(0, a.amount), 0);
   const totalAssets = totalCurrentAssets + totalInvestments;
   const totalLiabilities = liabilityAccounts.reduce((s, l) => s + l.amount, 0);
   const netWorth = totalAssets - totalLiabilities;
 
-  // Asset trend (cumulative by month)
+  // Asset trend (approximate 6-month history)
   const assetTrend = [];
-  let runningAssets = 0;
-  let runningLiabilities = 0;
+  let runningNet = 0;
   recentMonths.forEach(month => {
     const d = monthlyMap[month] || { income: 0, expense: 0 };
-    runningAssets += d.income;
-    runningLiabilities += d.expense - d.income < 0 ? 0 : d.expense - d.income;
+    runningNet += d.income - d.expense;
     assetTrend.push({
       month,
-      assets: totalAssets + runningAssets - totalIncome, // approximate
+      assets: totalAssets + runningNet - (currentData.income - currentData.expense),
       liabilities: totalLiabilities,
-      netWorth: totalAssets + runningAssets - totalIncome - totalLiabilities,
+      netWorth: netWorth + runningNet - (currentData.income - currentData.expense),
     });
   });
-  // Adjust to make last month match actual
+  // Clamp last point to actual totals
   if (assetTrend.length > 0) {
-    const lastTrend = assetTrend[assetTrend.length - 1];
-    const adjustAssets = totalAssets - lastTrend.assets;
-    const adjustNetWorth = netWorth - lastTrend.netWorth;
+    const last = assetTrend[assetTrend.length - 1];
+    const deltaAssets = totalAssets - last.assets;
+    const deltaNetWorth = netWorth - last.netWorth;
     assetTrend.forEach(t => {
-      t.assets += adjustAssets;
-      t.netWorth += adjustNetWorth;
+      t.assets += deltaAssets;
+      t.netWorth += deltaNetWorth;
     });
   }
 
   const balanceSheetData = {
     assets: {
-      current: assetAccounts.length > 0 ? assetAccounts : [{ name: '未分類帳戶', amount: totalAssets }],
+      current: currentAssets.length > 0 ? currentAssets : [{ name: '未分類帳戶', amount: 0 }],
       investments: investments.length > 0 ? investments : [],
       fixed: [],
     },
     liabilities: {
-      current: liabilityAccounts.length > 0 ? liabilityAccounts : [],
+      current: liabilityAccounts,
       longTerm: [],
     },
   };
@@ -256,8 +296,10 @@ export function transformData(entries) {
     if (!cashFlowByMonth[monthKey]) {
       cashFlowByMonth[monthKey] = { operating: 0, investing: 0, financing: 0 };
     }
-    const cfType = classifyCashFlow(entry.category, entry.type);
-    cashFlowByMonth[monthKey][cfType] += entry.amount;
+    const cfType = classifyCashFlow(entry.category);
+    const acct = entry.account || '未分類';
+    const rate = detectAccountCurrency(acct) === 'USD' ? usdRate : 1;
+    cashFlowByMonth[monthKey][cfType] += entry.amount * rate;
   });
 
   const cashFlowData = recentMonths.map(month => {
@@ -280,7 +322,8 @@ export function transformData(entries) {
       const da = parseDate(a.date);
       const db = parseDate(b.date);
       if (!da || !db) return 0;
-      return (db.year * 10000 + db.month * 100 + db.day) - (da.year * 10000 + da.month * 100 + da.day);
+      return (db.year * 10000 + db.month * 100 + db.day) -
+             (da.year * 10000 + da.month * 100 + da.day);
     })
     .slice(0, 10)
     .map(e => ({
@@ -289,11 +332,9 @@ export function transformData(entries) {
       category: e.category,
       amount: e.amount,
       bank: e.account,
+      currency: detectAccountCurrency(e.account),
     }));
 
-  // ============================================
-  // Return all computed data
-  // ============================================
   return {
     currentMonth,
     monthlyData,

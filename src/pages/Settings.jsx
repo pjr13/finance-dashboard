@@ -8,7 +8,13 @@ export default function Settings() {
   const [sheetId, setSheetId] = useState(getSpreadsheetId());
   const [saved, setSaved] = useState(false);
 
-  const handleSave = () => {
+  const [usdRate, setUsdRate] = useState(() => localStorage.getItem('usd_twd_rate') || '32');
+  const [ratesSaved, setRatesSaved] = useState(false);
+
+  const [geminiKey, setGeminiKey] = useState(() => localStorage.getItem('gemini_api_key') || '');
+  const [keySaved, setKeySaved] = useState(false);
+
+  const handleSaveSheet = () => {
     const cleaned = sheetId.replace(/\/edit.*$/, '').replace(/.*\/d\//, '').trim();
     setSpreadsheetId(cleaned);
     setSheetId(cleaned);
@@ -16,11 +22,26 @@ export default function Settings() {
     setTimeout(() => setSaved(false), 2000);
   };
 
+  const handleSaveRates = () => {
+    const rate = parseFloat(usdRate);
+    if (isNaN(rate) || rate <= 0) return;
+    localStorage.setItem('usd_twd_rate', String(rate));
+    setRatesSaved(true);
+    setTimeout(() => setRatesSaved(false), 2000);
+    if (authed) refresh();
+  };
+
+  const handleSaveGeminiKey = () => {
+    localStorage.setItem('gemini_api_key', geminiKey.trim());
+    setKeySaved(true);
+    setTimeout(() => setKeySaved(false), 2000);
+  };
+
   return (
     <div>
       <div className="page-header">
         <h1>⚙️ 設定</h1>
-        <p>管理 Google 帳號連結與資料來源</p>
+        <p>管理 Google 帳號連結、資料來源與 API 金鑰</p>
       </div>
 
       {/* Google Account */}
@@ -64,6 +85,9 @@ export default function Settings() {
             </button>
           )}
         </div>
+        <div style={{ marginTop: 12, padding: '10px 12px', borderRadius: 8, background: 'rgba(99,102,241,0.08)', fontSize: 12, color: 'var(--text-muted)' }}>
+          ℹ️ 若已登入但無法寫入資料，請先登出再重新登入以取得寫入權限（用於 CSV 匯入功能）。
+        </div>
       </ChartCard>
 
       {/* Spreadsheet ID */}
@@ -88,10 +112,78 @@ export default function Settings() {
               fontFamily: "'JetBrains Mono', monospace",
             }}
           />
-          <button className="upload-btn" onClick={handleSave}>
+          <button className="upload-btn" onClick={handleSaveSheet}>
             {saved ? '✅ 已儲存' : '💾 儲存'}
           </button>
         </div>
+      </ChartCard>
+
+      {/* Exchange Rates */}
+      <ChartCard title="匯率設定" subtitle="台美股資產換算為台幣">
+        <div style={{ fontSize: 13, color: 'var(--text-secondary)', marginBottom: 12 }}>
+          帳戶名稱含有「USD、美元、外幣、美股」的資產，系統會自動乘以此匯率換算為台幣顯示。
+        </div>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
+          <label style={{ fontSize: 14, fontWeight: 600, whiteSpace: 'nowrap' }}>
+            1 USD =
+          </label>
+          <input
+            type="number"
+            value={usdRate}
+            onChange={e => setUsdRate(e.target.value)}
+            min="1"
+            step="0.1"
+            placeholder="32"
+            style={{
+              width: 120,
+              padding: '10px 14px',
+              borderRadius: 'var(--radius-md)',
+              border: '1px solid var(--border-color)',
+              background: 'var(--bg-glass)',
+              color: 'var(--text-primary)',
+              fontSize: 14,
+              fontFamily: "'JetBrains Mono', monospace",
+            }}
+          />
+          <label style={{ fontSize: 14, fontWeight: 600 }}>TWD</label>
+          <button className="upload-btn" onClick={handleSaveRates}>
+            {ratesSaved ? '✅ 已儲存並重新計算' : '💾 儲存'}
+          </button>
+        </div>
+      </ChartCard>
+
+      {/* Gemini API Key */}
+      <ChartCard title="Gemini API 金鑰" subtitle="帳單截圖 AI 辨識（圖片上傳路徑）">
+        <div style={{ fontSize: 13, color: 'var(--text-secondary)', marginBottom: 12 }}>
+          上傳圖片或 PDF 時，系統會使用 Gemini Vision API 辨識交易內容。
+          CSV/Excel 檔案無需此金鑰，可直接在瀏覽器解析。
+        </div>
+        <div style={{ display: 'flex', gap: 8 }}>
+          <input
+            type="password"
+            value={geminiKey}
+            onChange={e => setGeminiKey(e.target.value)}
+            placeholder="AIza..."
+            style={{
+              flex: 1,
+              padding: '10px 14px',
+              borderRadius: 'var(--radius-md)',
+              border: '1px solid var(--border-color)',
+              background: 'var(--bg-glass)',
+              color: 'var(--text-primary)',
+              fontSize: 13,
+              fontFamily: "'JetBrains Mono', monospace",
+            }}
+          />
+          <button className="upload-btn" onClick={handleSaveGeminiKey}>
+            {keySaved ? '✅ 已儲存' : '💾 儲存'}
+          </button>
+        </div>
+        {!geminiKey && (
+          <div style={{ marginTop: 10, fontSize: 12, color: 'var(--text-muted)' }}>
+            ⚠️ 未設定 API 金鑰時，圖片上傳會改用 Google Drive + GAS 流程處理。
+          </div>
+        )}
       </ChartCard>
 
       {/* Data Status */}
@@ -137,8 +229,9 @@ export default function Settings() {
         <div style={{ fontSize: 13, color: 'var(--text-secondary)', lineHeight: 2 }}>
           <div>1️⃣ 點擊「連結 Google」按鈕以 OAuth 授權讀取試算表</div>
           <div>2️⃣ 確認 Spreadsheet ID 正確（僅需設定一次，會自動記住）</div>
-          <div>3️⃣ 系統會自動從「流水帳明細」工作表讀取資料並計算三表</div>
-          <div>4️⃣ 資料快取 5 分鐘，可點「強制刷新」取得最新資料</div>
+          <div>3️⃣ 設定 USD→TWD 匯率，讓美股、外幣帳戶正確換算為台幣</div>
+          <div>4️⃣ 設定 Gemini API 金鑰以啟用圖片帳單 AI 辨識</div>
+          <div>5️⃣ 系統會自動從「流水帳明細」工作表讀取資料並計算三表</div>
         </div>
       </div>
     </div>
